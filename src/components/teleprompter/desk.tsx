@@ -16,6 +16,7 @@ import {
   withSettings,
 } from "@/lib/teleprompter/storage";
 import { countWords, durationSeconds, fileSlug, formatDuration } from "@/lib/teleprompter/text";
+import { readScriptFile } from "@/lib/teleprompter/import";
 import { defaultSettings, type Settings, type ShortcutAction, type Store } from "@/lib/teleprompter/types";
 
 type DeskProps = {
@@ -134,14 +135,15 @@ export function Desk({
     onChange(withSettings(store, partial));
   }
 
-  function onImport(file: File) {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = typeof reader.result === "string" ? reader.result.replace(/^\uFEFF/, "") : "";
+  async function onImport(file: File) {
+    setImportError("");
+    try {
+      const text = await readScriptFile(file);
       const title = file.name.replace(/\.[^.]+$/, "") || "Importado";
       onChange(addScript(store, title, text));
-    };
-    reader.readAsText(file, "utf-8");
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "Não foi possível importar o arquivo.");
+    }
   }
 
   function exportActive() {
@@ -196,11 +198,11 @@ export function Desk({
           <input
             ref={fileRef}
             type="file"
-            accept=".txt,.md,text/plain"
+            accept=".txt,.md,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             className="sr-only"
             onChange={(event) => {
               const file = event.target.files?.[0];
-              if (file) onImport(file);
+              if (file) void onImport(file);
               event.target.value = "";
             }}
           />

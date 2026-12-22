@@ -1,56 +1,68 @@
 # Teleprompter
 
-Aplicação web para preparar e apresentar roteiros com rolagem automática. O texto e as configurações ficam salvos localmente no navegador.
+Aplicativo local para preparar e apresentar roteiros com rolagem automática. O
+nome exibido no aplicativo, no título da página e nos metadados de instalação é
+**Teleprompter**.
 
 ## Recursos
 
-- Criação e organização de vários roteiros, com busca e favoritos.
-- Rolagem ajustável, controles de reprodução e atalhos de teclado personalizáveis.
-- Ajustes de fonte, espaçamento, largura e posição do texto, preservando a posição durante mudanças de configuração.
-- Exibição em uma janela separada para uso em outro monitor, sincronizada com a mesa de controle.
-- Exportação e restauração de cópia de segurança da biblioteca em JSON.
+- Criação, busca, favoritos e edição de vários roteiros.
+- Importação de documentos Word (`.docx`) com extração de texto por Mammoth.js;
+  parágrafos são mantidos e parágrafos vazios preservam a separação entre
+  seções.
+- Importação de arquivos de texto (`.txt` e `.md`).
+- Exportação do roteiro ativo como texto e exportação/restauração da biblioteca
+  em JSON.
+- Apresentação com rolagem, controles de velocidade, navegação, atalhos,
+  espelhamento e janela sincronizada para segundo monitor.
+- Roteiros, preferências e atalhos salvos no armazenamento local do navegador.
 
-## Executar localmente
+## Executar no Windows 11
 
-Requer Node.js 22 ou superior.
+Requer Node.js 22 ou superior. No PowerShell, entre na pasta do projeto e
+execute:
 
-```bash
-npm ci
-npm run dev
+```powershell
+npm.cmd ci
+npm.cmd run dev
 ```
 
-Os comandos de verificação disponíveis são:
+Abra `http://localhost:8080` no navegador. O comando `dev` inicia a versão local
+para desenvolvimento; não publica nem altera uma versão hospedada.
 
-```bash
-npm run typecheck
-npm run lint
-npm test
-npm run build
+Para conferir o build de produção localmente, gere o build e inicie o preview:
+
+```powershell
+npm.cmd run build
+npm.cmd run preview
 ```
 
-## Usar em outro monitor
+O preview fica em `http://127.0.0.1:8081`. Se gerar outro build enquanto o
+preview estiver aberto, encerre o processo com `Ctrl+C` e execute
+`npm.cmd run preview` novamente. Isso garante que o HTML e os arquivos JavaScript
+com hash venham do mesmo build.
 
-Na mesa de controle, abra a janela de exibição e arraste-a para o monitor desejado. Use o navegador em modo de tela cheia nessa janela para apresentar. Mantenha a mesa aberta no monitor de controle; os ajustes e comandos são sincronizados entre as janelas. O navegador pode pedir autorização para abrir a janela.
+## Verificações
 
-## Dados e privacidade
+```powershell
+npm.cmd test
+npm.cmd run lint
+npm.cmd run typecheck
+npm.cmd run build
+```
 
-Roteiros, preferências e atalhos são armazenados no `localStorage` do navegador. Eles permanecem nesse navegador e perfil; use a opção de exportar a biblioteca para guardar uma cópia ou transferi-la para outro dispositivo. Limpar os dados do navegador também remove os dados locais.
+`npm.cmd run build` cria a saída local de produção. A etapa de migração é
+ignorada quando `DATABASE_URL` não está configurada.
 
-## Publicar na Vercel
+## Segundo monitor
 
-1. Importe `Joas1970/projeto-teleprompter` na Vercel e deixe a branch `main` como branch de produção.
-2. Mantenha o framework preset em `Other`. O `vercel.json` já define a instalação das dependências; use `npm run build` como comando de build e deixe o diretório de saída vazio para a Vercel detectar `.vercel/output`.
-3. Faça o deploy. A instalação como PWA requer que o endereço final esteja servido em HTTPS. Não são necessárias credenciais nem sincronização em nuvem para os roteiros locais.
+Na mesa de controle, selecione **Abrir segundo monitor** e mova a janela para a
+tela desejada. Inicie a apresentação pela mesa ou pelos controles da janela de
+apresentação. Mantenha a mesa aberta para sincronizar texto, ajustes e comandos.
 
-## Instalar no Windows 11
+## Armazenamento dos roteiros
 
-Abra o endereço HTTPS do Teleprompter no navegador e use a opção de instalar o app:
-
-- **Chrome:** selecione o ícone de instalação na barra de endereço, quando disponível, ou abra o menu ⋮ e escolha a opção de instalar a página como app.
-- **Microsoft Edge:** abra o menu ⋯, escolha **Apps** e **Instalar este site como um aplicativo**.
-
-Confirme o nome **Teleprompter**. O app abre em uma janela própria. Repita o processo no desktop e no notebook; os roteiros continuam locais em cada navegador e podem ser transferidos pela exportação/importação JSON.
-
-## Tecnologias
-
-React, TypeScript, TanStack Start, Vite e Tailwind CSS.
+Os roteiros e as preferências ficam no `localStorage` do navegador e perfil em
+uso. Eles não são alterados por build, lint ou testes. Use a exportação JSON
+para guardar uma cópia ou transferir a biblioteca; limpar os dados do navegador
+remove os dados locais.
