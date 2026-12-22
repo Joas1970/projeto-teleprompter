@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Copy, Download, FileJson, MonitorUp, Play, Plus, SkipBack, SkipForward, Star, Trash2, Upload, X } from "lucide-react";
+import { CloudDownload, Copy, Download, FileJson, MonitorUp, Play, Plus, SkipBack, SkipForward, Star, Trash2, Upload, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { RangeField } from "@/components/teleprompter/range-field";
 import { cn } from "@/lib/cn";
@@ -17,6 +17,11 @@ import {
 } from "@/lib/teleprompter/storage";
 import { countWords, durationSeconds, fileSlug, formatDuration } from "@/lib/teleprompter/text";
 import { readScriptFile } from "@/lib/teleprompter/import";
+import {
+  importFromGoogleDrive,
+  isGoogleDriveConfigured,
+  prepareGoogleDrivePicker,
+} from "@/lib/teleprompter/google-drive";
 import { defaultSettings, type Settings, type ShortcutAction, type Store } from "@/lib/teleprompter/types";
 
 type DeskProps = {
@@ -82,6 +87,10 @@ export function Desk({
   const [armedDelete, setArmedDelete] = useState(false);
   const [search, setSearch] = useState("");
   const [importError, setImportError] = useState("");
+  const [driveStatus, setDriveStatus] = useState("");
+  const [driveLoading, setDriveLoading] = useState(false);
+  const [driveReady, setDriveReady] = useState(false);
+  const driveConfigured = isGoogleDriveConfigured();
   const [recordingShortcut, setRecordingShortcut] = useState<ShortcutAction | null>(null);
   const [shortcutError, setShortcutError] = useState("");
 
@@ -95,6 +104,15 @@ export function Desk({
   useEffect(() => {
     setArmedDelete(false);
   }, [active.id]);
+
+  useEffect(() => {
+    if (!driveConfigured) return;
+    void prepareGoogleDrivePicker()
+      .then(() => setDriveReady(true))
+      .catch((error: unknown) => {
+        setImportError(error instanceof Error ? error.message : "Não foi possível preparar o Google Drive.");
+      });
+  }, [driveConfigured]);
 
   useEffect(() => {
     if (!armedDelete) return;
@@ -146,6 +164,51 @@ export function Desk({
     }
   }
 
+  async function importFromDrive() {
+    setImportError("");
+    setDriveStatus("");
+    if (!driveConfigured) {
+      setImportError(
+        "Google Drive não configurado. Defina VITE_GOOGLE_CLIENT_ID, VITE_GOOGLE_API_KEY e VITE_GOOGLE_APP_ID na configuração local do Vite.",
+      );
+      return;
+    }
+    if (!driveReady) {
+      setDriveLoading(true);
+      setDriveStatus("Preparando o Google Drive…");
+      try {
+        await prepareGoogleDrivePicker();
+        setDriveReady(true);
+        setDriveStatus("Google Drive pronto. Clique em Importar do Google Drive novamente para selecionar um documento.");
+      } catch (error) {
+        setDriveStatus("");
+        setImportError(error instanceof Error ? error.message : "Não foi possível preparar o Google Drive.");
+      } finally {
+        setDriveLoading(false);
+      }
+      return;
+    }
+
+    setDriveLoading(true);
+    setDriveStatus("Conectando ao Google Drive…");
+    try {
+      const file = await importFromGoogleDrive();
+      if (!file) {
+        setDriveStatus("Importação do Google Drive cancelada.");
+        return;
+      }
+      const body = await readScriptFile(file);
+      const title = file.name.replace(/\.[^.]+$/, "") || "Importado do Google Drive";
+      onChange(addScript(store, title, body));
+      setDriveStatus(`“${title}” foi importado do Google Drive.`);
+    } catch (error) {
+      setDriveStatus("");
+      setImportError(error instanceof Error ? error.message : "Não foi possível importar do Google Drive.");
+    } finally {
+      setDriveLoading(false);
+    }
+  }
+
   function exportActive() {
     const blob = new Blob([active.body], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -194,6 +257,17 @@ export function Desk({
         <div className="flex shrink-0 gap-2">
           <Button variant="quiet" size="icon" aria-label="Importar roteiro" onClick={() => fileRef.current?.click()}>
             <Upload className="size-4" />
+          </Button>
+          <Button
+            variant="quiet"
+            size="icon"
+            aria-label="Importar do Google Drive"
+            title="Importar do Google Drive"
+            aria-busy={driveLoading}
+            disabled={driveLoading}
+            onClick={() => void importFromDrive()}
+          >
+            <CloudDownload className={cn("size-4", driveLoading && "animate-pulse")} />
           </Button>
           <input
             ref={fileRef}
@@ -251,6 +325,7 @@ export function Desk({
             className="focus-ring h-11 min-w-40 rounded-md border border-line bg-surface px-3 text-sm text-ink placeholder:text-faint lg:w-full"
           />
           {importError ? <p role="alert" className="px-2 text-xs text-muted">{importError}</p> : null}
+          {driveStatus ? <p role="status" className="px-2 text-xs text-muted">{driveStatus}</p> : null}
           {visibleScripts.map((script) => {
             const selected = script.id === active.id;
             return (
