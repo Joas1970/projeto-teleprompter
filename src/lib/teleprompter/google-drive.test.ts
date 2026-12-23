@@ -2,12 +2,52 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   downloadDriveDocument,
+  parsePickerCallback,
   pickAndDownloadDriveDocument,
 } from "./google-drive.ts";
 
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const GOOGLE_DOC_MIME = "application/vnd.google-apps.document";
 const selection = (mimeType: string, name = "Roteiro") => ({ id: "drive-id/1", name, mimeType });
+const pickerActions = {
+  Action: { PICKED: "picked", CANCEL: "cancel", LOADED: "loaded" },
+  Response: { DOCUMENTS: "docs" },
+};
+
+test("ignores the Picker LOADED event and waits for a later selection", () => {
+  assert.equal(pickerActions.Action.PICKED, "picked");
+  assert.deepEqual(parsePickerCallback({ action: "loaded" }, pickerActions), { kind: "loaded" });
+});
+
+test("recognizes the Picker selected action and document", () => {
+  assert.equal(pickerActions.Action.PICKED, "picked");
+  assert.deepEqual(
+    parsePickerCallback({ action: "picked", docs: [selection(DOCX_MIME)] }, pickerActions),
+    { kind: "selected", document: selection(DOCX_MIME) },
+  );
+});
+
+test("uses returned documents when Picker action casing differs", () => {
+  assert.deepEqual(
+    parsePickerCallback({ action: "PICKED", docs: [selection(DOCX_MIME)] }, pickerActions),
+    { kind: "selected", document: selection(DOCX_MIME) },
+  );
+});
+
+test("accepts selected documents from the Picker response constant", () => {
+  assert.deepEqual(
+    parsePickerCallback({ action: "selection_complete", docs: undefined, docList: [selection(DOCX_MIME)] }, {
+      ...pickerActions,
+      Response: { DOCUMENTS: "docList" },
+    }),
+    { kind: "selected", document: selection(DOCX_MIME) },
+  );
+});
+
+test("recognizes Picker cancellation and rejects a response with no selection", () => {
+  assert.deepEqual(parsePickerCallback({ action: "cancel" }, pickerActions), { kind: "cancelled" });
+  assert.throws(() => parsePickerCallback({ action: "unknown" }, pickerActions), /sem seleção/);
+});
 
 function mockFetch(responses: Response[], seen: string[] = []): typeof fetch {
   return (async (input: RequestInfo | URL) => {

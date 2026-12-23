@@ -31,7 +31,11 @@ type TokenClient = {
 };
 
 type PickerDocument = { id: string; name: string; mimeType: string };
-type PickerCallbackData = { action: string; docs?: PickerDocument[] };
+export type PickerCallbackData = {
+  action?: string;
+  docs?: PickerDocument[];
+  [key: string]: unknown;
+};
 
 type DocsView = {
   setMimeTypes: (mimeTypes: string) => DocsView;
@@ -50,11 +54,49 @@ type PickerBuilder = {
 };
 
 type PickerNamespace = {
-  Action: { PICKED: string; CANCEL: string };
+  Action: { PICKED: string; CANCEL: string; LOADED?: string };
+  Response?: { DOCUMENTS?: string };
   ViewId: { DOCS: string };
   DocsView: new (viewId: string) => DocsView;
   PickerBuilder: new () => PickerBuilder;
 };
+
+export type PickerCallbackConstants = Pick<PickerNamespace, "Action" | "Response">;
+
+export type PickerCallbackResult =
+  | { kind: "loaded" }
+  | { kind: "cancelled" }
+  | { kind: "selected"; document: PickerDocument };
+
+function safePickerDocuments(data: PickerCallbackData, pickerApi: PickerCallbackConstants): PickerDocument[] {
+  const responseKey = pickerApi.Response?.DOCUMENTS;
+  const responseDocs = responseKey ? data[responseKey] : undefined;
+  const documents = data.docs ?? responseDocs;
+  return Array.isArray(documents) ? (documents as PickerDocument[]) : [];
+}
+
+/** Accept both the documented action and a response containing selected docs. */
+export function parsePickerCallback(
+  data: PickerCallbackData,
+  pickerApi: PickerCallbackConstants,
+): PickerCallbackResult {
+  const action = String(data.action ?? "").toLowerCase();
+  const pickedAction = pickerApi.Action.PICKED.toLowerCase();
+  const cancelledAction = pickerApi.Action.CANCEL.toLowerCase();
+  const loadedAction = pickerApi.Action.LOADED?.toLowerCase() ?? "loaded";
+  const documents = safePickerDocuments(data, pickerApi);
+
+  if (action === "loaded" || action === loadedAction) return { kind: "loaded" };
+  if (action === cancelledAction) return { kind: "cancelled" };
+  if (action !== pickedAction && documents.length === 0) {
+    throw new Error(`Google Picker callback sem seleção (ação: ${action || "ausente"}).`);
+  }
+  const document = documents[0];
+  if (!document?.id || !document.name || !document.mimeType) {
+    throw new Error("Google Picker confirmou a seleção, mas não retornou os dados necessários do documento.");
+  }
+  return { kind: "selected", document };
+}
 
 declare global {
   interface ImportMetaEnv {
@@ -176,10 +218,15 @@ function requestDriveAccessToken(): Promise<string> {
       scope: DRIVE_FILE_SCOPE,
       callback: (response) => {
         if (response.error || !response.access_token) {
+          console.warn("[Google Drive] OAuth não retornou token de acesso.", {
+            hasError: Boolean(response.error),
+            hasDescription: Boolean(response.error_description),
+          });
           reject(new Error(response.error_description || "A autorização do Google Drive não foi concluída."));
           return;
         }
         hasGrantedDriveScope = true;
+        console.info("[Google Drive] OAuth concluído; token recebido (valor omitido).");
         resolve(response.access_token);
       },
     });
@@ -202,20 +249,39 @@ function showDrivePicker(accessToken: string): Promise<DriveSelection | null> {
       .setDeveloperKey(apiKey)
       .setOAuthToken(accessToken)
       .setCallback((data) => {
-        if (data.action === pickerApi.Action.CANCEL) {
-          resolve(null);
-          return;
+        const documentCount = safePickerDocuments(data, pickerApi).length;
+        console.info("[Google Drive] Resposta do Picker recebida.", {
+          action: String(data.action ?? "ausente").toLowerCase(),
+          pickedAction: pickerApi.Action.PICKED.toLowerCase(),
+          cancelAction: pickerApi.Action.CANCEL.toLowerCase(),
+          documentCount,
+        });
+        try {
+          const result = parsePickerCallback(data, pickerApi);
+          if (result.kind === "loaded") {
+            console.info("[Google Drive] Picker carregado; aguardando seleção ou cancelamento.");
+            return;
+          }
+          if (result.kind === "cancelled") {
+            console.info("[Google Drive] Seleção cancelada pelo usuário.");
+            resolve(null);
+            return;
+          }
+          if (String(data.action ?? "").toLowerCase() !== pickerApi.Action.PICKED.toLowerCase()) {
+            console.warn("[Google Drive] Picker retornou documentos com uma ação inesperada; usando os documentos retornados.");
+          }
+          resolve({
+            id: result.document.id,
+            name: result.document.name,
+            mimeType: result.document.mimeType,
+          });
+        } catch (error) {
+          console.error("[Google Drive] Falha ao interpretar a resposta do Picker.", {
+            action: String(data.action ?? "ausente").toLowerCase(),
+            documentCount,
+          });
+          reject(error);
         }
-        if (data.action !== pickerApi.Action.PICKED) {
-          reject(new Error("O Google Drive não conseguiu concluir a seleção do arquivo."));
-          return;
-        }
-        const selected = data.docs?.[0];
-        if (!selected) {
-          reject(new Error("Nenhum documento foi retornado pelo Google Drive."));
-          return;
-        }
-        resolve({ id: selected.id, name: selected.name, mimeType: selected.mimeType });
       })
       .build();
     picker.setVisible(true);
@@ -226,9 +292,11 @@ async function driveRequest(
   url: string,
   accessToken: string,
   fetcher: typeof fetch,
+  operation: "metadata" | "download-docx" | "export-google-doc",
 ): Promise<Response> {
   try {
     const response = await fetcher(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    console.info("[Google Drive] Resposta da Drive API.", { operation, status: response.status });
     if (response.ok) return response;
     if (response.status === 401) throw new Error("A autorização do Google expirou. Conecte-se novamente.");
     if (response.status === 403) throw new Error("O Google Drive não permitiu baixar este documento.");
@@ -237,6 +305,10 @@ async function driveRequest(
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("O Google Drive")) throw error;
     if (error instanceof Error && error.message.startsWith("A autorização")) throw error;
+    console.error("[Google Drive] Falha de rede na Drive API.", {
+      operation,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
     throw new Error("Falha de rede ao acessar o Google Drive. Verifique a conexão e tente novamente.");
   }
 }
@@ -256,8 +328,17 @@ export async function downloadDriveDocument(
 
   const fileId = encodeURIComponent(selection.id);
   const metadataUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?fields=capabilities(canDownload)`;
-  const metadataResponse = await driveRequest(metadataUrl, accessToken, fetcher);
-  const metadata = (await metadataResponse.json()) as DriveMetadata;
+  console.info("[Google Drive] Consultando permissões do arquivo selecionado.");
+  const metadataResponse = await driveRequest(metadataUrl, accessToken, fetcher, "metadata");
+  let metadata: DriveMetadata;
+  try {
+    metadata = (await metadataResponse.json()) as DriveMetadata;
+  } catch (error) {
+    console.error("[Google Drive] Falha ao interpretar os metadados do arquivo.", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+    throw new Error("O Google Drive retornou metadados inválidos para este documento.");
+  }
   if (metadata.capabilities?.canDownload === false) {
     throw new Error("O proprietário não permite baixar este documento.");
   }
@@ -265,14 +346,31 @@ export async function downloadDriveDocument(
   const url = isGoogleDoc
     ? `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=${encodeURIComponent(DOCX_MIME)}`
     : `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
-  const response = await driveRequest(url, accessToken, fetcher);
-  const contents = await response.blob();
+  const operation = isGoogleDoc ? "export-google-doc" : "download-docx";
+  console.info("[Google Drive] Iniciando transferência do conteúdo.", { operation });
+  const response = await driveRequest(url, accessToken, fetcher, operation);
+  let contents: Blob;
+  try {
+    contents = await response.blob();
+  } catch (error) {
+    console.error("[Google Drive] Falha ao ler os bytes do documento.", {
+      operation,
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+    throw new Error("Não foi possível ler o documento baixado do Google Drive.");
+  }
   if (contents.size === 0) throw new Error("O documento do Google Drive está vazio.");
 
   const importName = selection.name.toLocaleLowerCase().endsWith(".docx")
     ? selection.name
     : `${selection.name}.docx`;
-  return new File([contents], importName, { type: DOCX_MIME });
+  const file = new File([contents], importName, { type: DOCX_MIME });
+  console.info("[Google Drive] Arquivo DOCX preparado para o importador.", {
+    source: isGoogleDoc ? "google-doc-export" : "docx-download",
+    sizeBytes: file.size,
+    mimeType: file.type,
+  });
+  return file;
 }
 
 export async function pickAndDownloadDriveDocument(

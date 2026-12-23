@@ -189,6 +189,7 @@ export function Desk({
       return;
     }
 
+    let stage = "google-drive";
     setDriveLoading(true);
     setDriveStatus("Conectando ao Google Drive…");
     try {
@@ -197,11 +198,22 @@ export function Desk({
         setDriveStatus("Importação do Google Drive cancelada.");
         return;
       }
+      stage = "mammoth";
+      console.info("[Google Drive] Enviando o DOCX ao importador Mammoth.", {
+        mimeType: file.type,
+        sizeBytes: file.size,
+      });
       const body = await readScriptFile(file);
+      console.info("[Google Drive] Importador Mammoth concluiu a extração do texto.");
+      stage = "save-script";
       const title = file.name.replace(/\.[^.]+$/, "") || "Importado do Google Drive";
       onChange(addScript(store, title, body));
       setDriveStatus(`“${title}” foi importado do Google Drive.`);
     } catch (error) {
+      console.error("[Google Drive] Fluxo de importação interrompido.", {
+        stage,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
       setDriveStatus("");
       setImportError(error instanceof Error ? error.message : "Não foi possível importar do Google Drive.");
     } finally {
