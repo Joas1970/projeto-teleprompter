@@ -68,6 +68,43 @@ export type PickerCallbackResult =
   | { kind: "cancelled" }
   | { kind: "selected"; document: PickerDocument };
 
+export class DriveApiError extends Error {
+  readonly operation: "metadata" | "download-docx" | "export-google-doc";
+  readonly status: number;
+
+  constructor(
+    operation: "metadata" | "download-docx" | "export-google-doc",
+    status: number,
+  ) {
+    const message =
+      status === 400
+        ? "A solicitação à API do Google Drive está inválida."
+        : status === 401
+          ? "A autorização do Google Drive expirou ou não é válida. Conecte-se novamente."
+          : status === 403
+            ? "O Google Drive negou acesso ao documento ou ao seu conteúdo."
+            : status === 404
+              ? "O documento não foi encontrado ou sua conta não tem acesso a ele."
+              : `A API do Google Drive respondeu com HTTP ${status}.`;
+    super(`${message} (HTTP ${status}).`);
+    this.name = "DriveApiError";
+    this.operation = operation;
+    this.status = status;
+  }
+}
+
+export async function withDriveLoading<T>(
+  setLoading: (loading: boolean) => void,
+  operation: () => Promise<T>,
+): Promise<T> {
+  setLoading(true);
+  try {
+    return await operation();
+  } finally {
+    setLoading(false);
+  }
+}
+
 function safePickerDocuments(data: PickerCallbackData, pickerApi: PickerCallbackConstants): PickerDocument[] {
   const responseKey = pickerApi.Response?.DOCUMENTS;
   const responseDocs = responseKey ? data[responseKey] : undefined;
@@ -294,23 +331,26 @@ async function driveRequest(
   fetcher: typeof fetch,
   operation: "metadata" | "download-docx" | "export-google-doc",
 ): Promise<Response> {
+  let response: Response;
   try {
-    const response = await fetcher(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-    console.info("[Google Drive] Resposta da Drive API.", { operation, status: response.status });
-    if (response.ok) return response;
-    if (response.status === 401) throw new Error("A autorização do Google expirou. Conecte-se novamente.");
-    if (response.status === 403) throw new Error("O Google Drive não permitiu baixar este documento.");
-    if (response.status === 404) throw new Error("O documento não está mais disponível no Google Drive.");
-    throw new Error(`O Google Drive não conseguiu baixar o documento (HTTP ${response.status}).`);
+    response = await fetcher(url, { headers: { Authorization: `Bearer ${accessToken}` } });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("O Google Drive")) throw error;
-    if (error instanceof Error && error.message.startsWith("A autorização")) throw error;
     console.error("[Google Drive] Falha de rede na Drive API.", {
       operation,
       errorName: error instanceof Error ? error.name : "UnknownError",
     });
     throw new Error("Falha de rede ao acessar o Google Drive. Verifique a conexão e tente novamente.");
   }
+
+  console.info("[Google Drive] Resposta da Drive API.", { operation, status: response.status });
+  if (!response.ok) {
+    console.error("[Google Drive] A Drive API retornou um status HTTP de erro.", {
+      operation,
+      status: response.status,
+    });
+    throw new DriveApiError(operation, response.status);
+  }
+  return response;
 }
 
 export async function downloadDriveDocument(
@@ -327,7 +367,7 @@ export async function downloadDriveDocument(
   }
 
   const fileId = encodeURIComponent(selection.id);
-  const metadataUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?fields=capabilities(canDownload)`;
+  const metadataUrl = `https://www.googleapis.com/drive/v3/files/${fileId}?fields=capabilities(canDownload)&supportsAllDrives=true`;
   console.info("[Google Drive] Consultando permissões do arquivo selecionado.");
   const metadataResponse = await driveRequest(metadataUrl, accessToken, fetcher, "metadata");
   let metadata: DriveMetadata;
@@ -345,7 +385,7 @@ export async function downloadDriveDocument(
 
   const url = isGoogleDoc
     ? `https://www.googleapis.com/drive/v3/files/${fileId}/export?mimeType=${encodeURIComponent(DOCX_MIME)}`
-    : `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`;
+    : `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`;
   const operation = isGoogleDoc ? "export-google-doc" : "download-docx";
   console.info("[Google Drive] Iniciando transferência do conteúdo.", { operation });
   const response = await driveRequest(url, accessToken, fetcher, operation);
